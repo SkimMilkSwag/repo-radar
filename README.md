@@ -55,7 +55,7 @@ matching line, so an annotated snapshot stays identifiable months later (the
 
 | Command | Flags | Notes |
 |---------|-------|-------|
-| `sync OWNER...` | `--db PATH`, `--private`, `--note TEXT` | db defaults to `./repo_radar.db`; one or more owners per run, all merged into the same db; `--note` labels this run's snapshot for `history` output |
+| `sync OWNER...` | `--db PATH`, `--private`, `--note TEXT`, `--quiet` | db defaults to `./repo_radar.db`; one or more owners per run, all merged into the same db; `--note` labels this run's snapshot for `history` output; `--quiet` drops the per-owner summary lines so an all-success run is silent (errors and exit code unchanged) — for cron |
 | `top [N]` | `--db PATH`, `--json` | N defaults to 10; `--json` prints a JSON list of repos |
 | `history REPO` | `--limit N`, `--since DAYS`, `--db PATH`, `--json` | N defaults to 20 snapshots; `--json` prints snapshots with delta fields |
 | `report` | `--db PATH`, `--since DAYS`, `--json` | markdown table: per-language totals + growth since the oldest snapshot (or within the last N days with `--since`); `--json` prints the same data as a JSON document — per-language rows (`language`, `repos`, `stars`, `delta_stars`, `forks`, `delta_forks`; null delta when a language was added after the baseline) plus a total row |
@@ -111,7 +111,7 @@ Offline: the network layer is monkeypatched and every test uses a temp db.
 
 ```bash
 python -m pytest tests/ -q
-# 118 passed
+# 124 passed
 ```
 
 ## License
