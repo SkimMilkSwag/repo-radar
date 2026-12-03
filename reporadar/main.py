@@ -2,13 +2,16 @@
 
 Subcommands:
 
-    sync OWNER... [--note TEXT] [--db PATH]
+    sync OWNER... [--note TEXT] [--quiet] [--db PATH]
                                 Fetch the owners' public repos from GitHub
                                 and upsert them into the local db (default
                                 ./repo_radar.db).  One or more owners can be
                                 synced in a single run; per-owner errors are
                                 reported without aborting the rest.  Prints
-                                a one-line summary per owner.  --note stamps
+                                a one-line summary per owner; --quiet drops
+                                those lines so an all-success run is silent
+                                (errors and the exit code are unchanged) —
+                                handy for cron jobs.  --note stamps
                                 a free-text label onto this run's snapshot,
                                 shown by `history` next to the matching line.
     top [N] [--db PATH]         Show the N most-starred tracked repos
@@ -152,12 +155,25 @@ def _open_db(path: str) -> sqlite3.Connection:
 
 def cmd_sync(args: argparse.Namespace) -> int:
     """Fetch one or more owners' repos and upsert them into the db."""
-    return sync_many(args.owners, args.db, private=args.private, note=args.note)
+    return sync_many(
+        args.owners, args.db, private=args.private,
+        note=args.note, quiet=args.quiet,
+    )
+
+
+def _summarize_line(owner: str, repos: list[dict[str, Any]]) -> str:
+    """One-line summary of a successful owner fetch (sync's stdout format)."""
+    s = summarize(repos)
+    langs = ", ".join(f"{k}:{v}" for k, v in list(s["languages"].items())[:5])
+    return (
+        f"synced {len(repos)} repo(s) for {owner}: "
+        f"{s['total_stars']} stars, {s['total_forks']} forks ({langs})"
+    )
 
 
 def sync_many(
     owners: list[str], db_path: str, private: bool = False,
-    note: str | None = None,
+    note: str | None = None, quiet: bool = False,
 ) -> int:
     """Fetch several owners' repos in one run and merge them into ``db_path``.
 
@@ -173,6 +189,10 @@ def sync_many(
 
     ``note`` (optional) is stamped onto every history row this run appends,
     so ``history`` can show which snapshot the annotation refers to.
+
+    With ``quiet=True`` successful owners print nothing — only per-owner
+    error lines (on stderr) are emitted — for cron-style runs where an
+    all-success run should be silent; failures still end with exit 1.
     """
     token = os.environ.get("GH_TOKEN")
     if private and not token:
@@ -199,12 +219,8 @@ def sync_many(
         finally:
             conn.close()
 
-        s = summarize(repos)
-        langs = ", ".join(f"{k}:{v}" for k, v in list(s["languages"].items())[:5])
-        print(
-            f"synced {len(repos)} repo(s) for {owner}: "
-            f"{s['total_stars']} stars, {s['total_forks']} forks ({langs})"
-        )
+        if not quiet:
+            print(_summarize_line(owner, repos))
     return 1 if failures else 0
 
 
@@ -1029,6 +1045,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_sync.add_argument("--note", metavar="TEXT", default=None,
                         help="free-text label for this sync's snapshot; shown "
                              "in 'history' output next to the matching line")
+    p_sync.add_argument("--quiet", action="store_true",
+                        help="print nothing for successful owners (errors and "
+                             "the exit code are unchanged) — for cron runs")
     p_sync.set_defaults(func=cmd_sync)
 
     p_top = sub.add_parser("top", help="show the most-starred tracked repos")
