@@ -193,6 +193,63 @@ def test_history_limit(tmp_path):
     assert len(get_history(conn, "some-org/some-repo", limit=2)) == 2
 
 
+def test_get_history_since_bound_is_iso_string_comparable(tmp_path):
+    # get_history's `since` is a plain SQL string comparison against the
+    # stored ISO-8601 UTC timestamps. That only works while every timestamp
+    # uses the SAME suffix convention — a mixed-case 'z' or an offset like
+    # '+00:00' would sort differently and silently drop rows from the window.
+    # Pin the invariant: Z-suffixed timestamps compare correctly, and the
+    # bound itself is produced by _since_cutoff in the same format.
+    conn = connect(_tmp_db(tmp_path))
+    upsert_repos(conn, [normalize_repo(RAW_REPO)], synced_at="2026-09-15T00:00:00Z")
+    upsert_repos(conn, [normalize_repo(RAW_REPO)], synced_at="2026-09-16T00:00:00Z")
+    upsert_repos(conn, [normalize_repo(RAW_REPO)], synced_at="2026-09-17T00:00:00Z")
+
+    # bound exactly at the middle snapshot: >= keeps it, older drops out
+    in_window = get_history(conn, "some-org/some-repo",
+                            since="2026-09-16T00:00:00Z")
+    assert [h["synced_at"] for h in in_window] == [
+        "2026-09-17T00:00:00Z", "2026-09-16T00:00:00Z",
+    ]
+
+    # bound after the newest snapshot: empty window, not an error
+    assert get_history(conn, "some-org/some-repo",
+                       since="2027-01-01T00:00:00Z") == []
+
+    # a lower-case 'z' suffix would break lexicographic ordering against the
+    # Z-suffixed bound — document that the stored format is canonical Z so
+    # the comparison stays honest (all three rows use Z above).
+    for h in get_history(conn, "some-org/some-repo"):
+        assert h["synced_at"].endswith("Z")
+
+
+def test_get_history_since_bound_from_since_cutoff(tmp_path):
+    # The CLI's --since path builds its bound with _since_cutoff; the bound
+    # must be a Z-suffixed ISO timestamp so get_history's string comparison
+    # works. Pin the format contract directly.
+    from datetime import datetime, timedelta, timezone
+
+    from reporadar.main import _since_cutoff
+
+    cutoff = _since_cutoff(2)
+    parsed = datetime.strptime(cutoff, "%Y-%m-%dT%H:%M:%SZ")
+    assert parsed.tzinfo is None  # strftime drops tz; the Z suffix carries it
+    expected = datetime.now(timezone.utc) - timedelta(days=2)
+    # within a minute of the expected cutoff (test runtime noise)
+    assert abs((parsed.replace(tzinfo=timezone.utc) - expected).total_seconds()) < 60
+
+    # fractional input clamps DOWN to whole days: 2.9 behaves like 2
+    frac = _since_cutoff(2.9)
+    whole = _since_cutoff(2)
+    assert frac == whole
+
+    # negative input clamps to "now" (empty window)
+    now_bound = _since_cutoff(-5)
+    assert abs((datetime.strptime(now_bound, "%Y-%m-%dT%H:%M:%SZ")
+                .replace(tzinfo=timezone.utc) - datetime.now(timezone.utc)
+                ).total_seconds()) < 60
+
+
 # --- full-text search (FTS5) ---------------------------------------------
 
 
