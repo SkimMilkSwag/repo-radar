@@ -164,8 +164,15 @@ def _since_cutoff(days: float) -> str:
     like ``--since 1``, never silently dropping the oldest in-window snapshot
     the way a fractional timedelta would. Negative or zero values are clamped
     to "now" (an empty window), which is the honest reading of
-    ``--since 0`` / ``--since -3``.
+    ``--since 0`` / ``--since -3`` — and a negative value gets a stderr
+    warning so the clamp is never silent.
     """
+    if days < 0:
+        print(
+            f"warning: --since {days} is negative; clamping to now "
+            "(empty window)",
+            file=sys.stderr,
+        )
     whole = int(days) if days >= 0 else 0
     cutoff = datetime.now(timezone.utc) - timedelta(days=whole)
     return cutoff.strftime("%Y-%m-%dT%H:%M:%SZ")
