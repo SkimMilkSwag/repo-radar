@@ -190,6 +190,93 @@ def test_top_gainers_since_windows_baseline(tmp_path, capsys, monkeypatch):
     assert entry["gained"] == 30
 
 
+def test_top_gainers_since_fractional_clamps_down(tmp_path, capsys, monkeypatch):
+    # End to end through the CLI: a fractional --since must behave exactly
+    # like its whole-day floor. With "now" pinned to 2026-10-29T12:00Z and
+    # snapshots at 2026-09-20 / 2026-10-28, "--since 5.9" clamps to 5 days —
+    # the same window as "--since 5", i.e. only the 2026-10-28 snapshot is
+    # in scope (baseline = current count, gain = 0).
+    from datetime import timedelta, timezone as _tz
+
+    class _FixedDT:
+        @classmethod
+        def now(cls, tz=None):
+            return _tz.utc and _FixedDT._now()
+
+        @classmethod
+        def _now(cls):
+            from datetime import datetime as _real
+            return _real(2026, 10, 29, 12, 0, 0, tzinfo=_tz.utc)
+
+    monkeypatch.setattr(cli, "datetime", type("_Patched", (_FixedDT,), {
+        "timedelta": timedelta,
+        "timezone": _tz,
+    }))
+
+    db = str(tmp_path / "g.db")
+    _seed(db, [
+        ("2026-09-20T00:00:00Z", {"alpha": 100}),
+        ("2026-10-28T00:00:00Z", {"alpha": 130}),
+    ])
+
+    rc = cli.main(["top-gainers", "--since", "5.9", "--json", "--db", db])
+    payload = json.loads(capsys.readouterr().out)
+    assert rc == 0
+    entry = [e for e in payload if e["full_name"] == "org/alpha"][0]
+    # clamped to 5 days: the 2026-09-20 row is OUT of the window, so the
+    # baseline is the current count and nothing moved in-window.
+    assert entry["stars_base"] == 130
+    assert entry["gained"] == 0
+
+    # A fractional value that floors UP past a snapshot still excludes it:
+    # "--since 40.9" clamps to 40 days, reaching back to 2026-09-19 — the
+    # 2026-09-20 row IS in scope, so gain = 130 - 100 = 30.
+    rc = cli.main(["top-gainers", "--since", "40.9", "--json", "--db", db])
+    payload = json.loads(capsys.readouterr().out)
+    assert rc == 0
+    entry = [e for e in payload if e["full_name"] == "org/alpha"][0]
+    assert entry["stars_base"] == 100
+    assert entry["gained"] == 30
+
+
+def test_top_gainers_since_negative_warns_and_empties(tmp_path, capsys, monkeypatch):
+    # A negative --since clamps to "now" (empty window) AND warns on stderr
+    # so the clamp is never silent. The warning must not pollute stdout's
+    # JSON payload.
+    from datetime import timedelta, timezone as _tz
+
+    class _FixedDT:
+        @classmethod
+        def now(cls, tz=None):
+            return _tz.utc and _FixedDT._now()
+
+        @classmethod
+        def _now(cls):
+            from datetime import datetime as _real
+            return _real(2026, 10, 29, 12, 0, 0, tzinfo=_tz.utc)
+
+    monkeypatch.setattr(cli, "datetime", type("_Patched", (_FixedDT,), {
+        "timedelta": timedelta,
+        "timezone": _tz,
+    }))
+
+    db = str(tmp_path / "g.db")
+    _seed(db, [
+        ("2026-10-01T00:00:00Z", {"alpha": 5}),
+        ("2026-10-15T00:00:00Z", {"alpha": 9}),
+    ])
+
+    rc = cli.main(["top-gainers", "--since", "-3", "--json", "--db", db])
+    captured = capsys.readouterr()
+    # Empty window => no in-window rows => nothing to rank => rc 1 (same
+    # contract as an empty db). The warning still went to stderr, and stdout
+    # stayed clean JSON ('[]').
+    assert rc == 1
+    payload = json.loads(captured.out)
+    assert "warning" in captured.err and "negative" in captured.err
+    assert payload == []
+
+
 # ---------------------------------------------------------------------------
 # diff
 # ---------------------------------------------------------------------------
