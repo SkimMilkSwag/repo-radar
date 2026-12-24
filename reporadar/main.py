@@ -153,6 +153,24 @@ def _open_db(path: str) -> sqlite3.Connection:
     return connect(path)
 
 
+def _since_cutoff(days: float) -> str:
+    """ISO-8601 UTC cutoff for a ``--since DAYS`` window, clamped to whole days.
+
+    ``days`` may be fractional (``--since 1.5`` is legitimate — "the last
+    36 hours"), but the stored snapshot timestamps are second-granularity and
+    every caller compares against them as day-sized windows. Rounding the
+    request *down* to whole days keeps the window inclusive of everything a
+    user asking for N days expects to see: ``--since 1.5`` behaves exactly
+    like ``--since 1``, never silently dropping the oldest in-window snapshot
+    the way a fractional timedelta would. Negative or zero values are clamped
+    to "now" (an empty window), which is the honest reading of
+    ``--since 0`` / ``--since -3``.
+    """
+    whole = int(days) if days >= 0 else 0
+    cutoff = datetime.now(timezone.utc) - timedelta(days=whole)
+    return cutoff.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def cmd_sync(args: argparse.Namespace) -> int:
     """Fetch one or more owners' repos and upsert them into the db."""
     return sync_many(
@@ -254,8 +272,7 @@ def cmd_history(args: argparse.Namespace) -> int:
     """Print (or emit as JSON) a repo's snapshots newest-first with deltas."""
     since = None
     if args.since is not None:
-        cutoff = datetime.now(timezone.utc) - timedelta(days=args.since)
-        since = cutoff.strftime("%Y-%m-%dT%H:%M:%SZ")
+        since = _since_cutoff(args.since)
     conn = _open_db(args.db)
     try:
         history = get_history(conn, args.repo, limit=args.limit, since=since)
@@ -278,7 +295,11 @@ def cmd_history(args: argparse.Namespace) -> int:
         print(json.dumps(payload, indent=2))
         return 0
     if not entries:
-        window = f" (since {args.since}d ago)" if args.since is not None else ""
+        # Format the window label off the *clamped* whole-day count so a
+        # fractional --since reads identically to its integer equivalent.
+        window = (
+            f" (since {int(args.since)}d ago)" if args.since is not None else ""
+        )
         print(f"no history for {args.repo!r} in {args.db}{window}")
         return 0
 
@@ -317,8 +338,7 @@ def cmd_report(args: argparse.Namespace) -> int:
     """
     since = None
     if args.since is not None:
-        cutoff = datetime.now(timezone.utc) - timedelta(days=args.since)
-        since = cutoff.strftime("%Y-%m-%dT%H:%M:%SZ")
+        since = _since_cutoff(args.since)
     conn = _open_db(args.db)
     try:
         repos = get_repos(conn)
@@ -805,8 +825,7 @@ def cmd_top_gainers(args: argparse.Namespace) -> int:
     """
     since = None
     if args.since is not None:
-        cutoff = datetime.now(timezone.utc) - timedelta(days=args.since)
-        since = cutoff.strftime("%Y-%m-%dT%H:%M:%SZ")
+        since = _since_cutoff(args.since)
     conn = _open_db(args.db)
     try:
         latest: dict[str, dict[str, Any]] = {}
@@ -1062,8 +1081,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_hist.add_argument("repo", help="repo full name, e.g. owner/name")
     p_hist.add_argument("--limit", type=int, default=20,
                         help="max snapshots to show (default 20)")
-    p_hist.add_argument("--since", type=int, metavar="DAYS", default=None,
-                        help="only show snapshots from the last DAYS days")
+    p_hist.add_argument("--since", type=float, metavar="DAYS", default=None,
+                        help="only show snapshots from the last DAYS days "
+                             "(fractional values clamp down to whole days)")
     p_hist.add_argument("--db", default=DEFAULT_DB)
     p_hist.add_argument("--json", action="store_true",
                         help="print a JSON list of snapshots (with deltas)")
@@ -1072,9 +1092,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_report = sub.add_parser("report", help="per-language totals + growth")
     p_report.add_argument("--db", default=DEFAULT_DB,
                           help=f"SQLite db path (default {DEFAULT_DB})")
-    p_report.add_argument("--since", type=int, metavar="DAYS", default=None,
+    p_report.add_argument("--since", type=float, metavar="DAYS", default=None,
                           help="measure growth vs the oldest snapshot within "
-                               "the last DAYS days instead of all time")
+                               "the last DAYS days instead of all time "
+                               "(fractional values clamp down to whole days)")
     p_report.add_argument("--json", action="store_true",
                           help="print a JSON document: per-language rows "
                                "(language/repos/stars/delta_stars/forks/"
@@ -1133,9 +1154,10 @@ def build_parser() -> argparse.ArgumentParser:
         "top-gainers", help="rank repos by stars gained since first tracked")
     p_gainers.add_argument("n", nargs="?", type=int, default=10,
                            help="how many rows to print (default 10)")
-    p_gainers.add_argument("--since", type=int, metavar="DAYS", default=None,
+    p_gainers.add_argument("--since", type=float, metavar="DAYS", default=None,
                            help="baseline = oldest snapshot within the last "
-                                "DAYS days instead of each repo's first")
+                                "DAYS days instead of each repo's first "
+                                "(fractional values clamp down to whole days)")
     p_gainers.add_argument("--db", default=DEFAULT_DB)
     p_gainers.add_argument("--json", action="store_true",
                            help="print a JSON list (gained/stars_now/stars_base)")
