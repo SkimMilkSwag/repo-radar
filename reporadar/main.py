@@ -576,6 +576,12 @@ def cmd_prune(args: argparse.Namespace) -> int:
     would delete live repos.  With ``--dry-run`` the list of gone repos is
     printed without deleting.
 
+    With ``--json`` the gone repos are emitted as a JSON list of objects
+    (``full_name``, ``stars``, ``forks``) instead of the terminal listing;
+    the removal still happens unless ``--dry-run`` is also given, and the
+    exit code follows the same rules (0 on success, 1 on API error or empty
+    db).
+
     Exit codes: 0 on success (including "nothing to prune"), 1 on an API
     error or an empty db.
     """
@@ -598,18 +604,31 @@ def cmd_prune(args: argparse.Namespace) -> int:
             print(f"no repos in {args.db} — run 'repo-radar sync <owner>' first")
             return 1
         if not gone:
-            print("pruned 0 repo(s); everything tracked is still on GitHub")
+            if args.json:
+                print(json.dumps([], indent=2))
+            else:
+                print("pruned 0 repo(s); everything tracked is still on GitHub")
             return 0
-        for row in gone:
-            print(f"gone: {row['full_name']} "
-                  f"(last seen {row['stars']} stars, {row['forks']} forks)")
+        if args.json:
+            payload = [
+                {"full_name": r["full_name"], "stars": r["stars"],
+                 "forks": r["forks"]}
+                for r in gone
+            ]
+            print(json.dumps(payload, indent=2))
+        else:
+            for row in gone:
+                print(f"gone: {row['full_name']} "
+                      f"(last seen {row['stars']} stars, {row['forks']} forks)")
         if args.dry_run:
-            print(f"{len(gone)} repo(s) to prune (dry run; nothing removed)")
+            if not args.json:
+                print(f"{len(gone)} repo(s) to prune (dry run; nothing removed)")
             return 0
         removed = remove_repos(conn, [r["full_name"] for r in gone])
     finally:
         conn.close()
-    print(f"pruned {removed} repo(s) from {args.db}")
+    if not args.json:
+        print(f"pruned {removed} repo(s) from {args.db}")
     return 0
 
 
@@ -1128,6 +1147,9 @@ def build_parser() -> argparse.ArgumentParser:
                               "current repo lists are considered gone")
     p_prune.add_argument("--dry-run", action="store_true",
                          help="list the repos that would be pruned without removing them")
+    p_prune.add_argument("--json", action="store_true",
+                         help="print gone repos as a JSON list "
+                              "(full_name/stars/forks) instead of a table")
     p_prune.add_argument("--db", default=DEFAULT_DB,
                          help=f"SQLite db path (default {DEFAULT_DB})")
     p_prune.set_defaults(func=cmd_prune)
