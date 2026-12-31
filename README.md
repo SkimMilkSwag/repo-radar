@@ -63,6 +63,9 @@ matching line, so an annotated snapshot stays identifiable months later (the
 | `export [DB]` | `--csv PATH`, `--db PATH` | JSON on stdout, or CSV via `--csv` ('-' for stdout); the db is taken from the DB positional when given, else `--db`, else the default — an explicit `--db` wins over a positional when both are passed; exits 1 on an empty db |
 | `prune OWNER...` | `--dry-run`, `--db PATH` | re-fetch the owners and drop tracked repos that are no longer on GitHub (deleted/renamed, i.e. 404 on re-fetch); history rows are kept; per-owner API errors abort before anything is removed |
 | `snapshots` | `--db PATH`, `--json` | list stored snapshot times, newest first, with how many repos each covers and any `sync --note` label; the companion to `diff` for discovering which timestamps exist |
+| `watch OWNER...` | `--db PATH`, `--json` | sync the owners' repos and print only those whose stars or forks changed since the previous snapshot; first-seen repos are listed as "new"; a quiet run (no changes) prints one line and exits 0 — for cron; `--json` emits old/new counts + per-field deltas |
+| `top-gainers [N]` | `--since DAYS`, `--db PATH`, `--json` | rank tracked repos by stars gained since their first snapshot (or within the last N days with `--since`; fractional values clamp down, negatives warn and empty); new repos show their full current count as the gain; `--json` emits `{full_name, stars_now, stars_base, gained}` objects |
+| `diff OLD NEW` | `--db PATH`, `--json` | compare two named snapshots (refs: `first`, `last`, 1-based index, or exact timestamp): repos added after OLD, removed before/at NEW, and star/fork movement of survivors; a no-change diff prints one line and exits 0; `--json` emits `{old, new, added, removed, moved}` |
 
 ## Using the db directly
 
