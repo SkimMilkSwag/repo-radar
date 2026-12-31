@@ -182,7 +182,7 @@ def cmd_sync(args: argparse.Namespace) -> int:
     """Fetch one or more owners' repos and upsert them into the db."""
     return sync_many(
         args.owners, args.db, private=args.private,
-        note=args.note, quiet=args.quiet,
+        note=args.note, quiet=args.quiet, json_out=args.json,
     )
 
 
@@ -199,6 +199,7 @@ def _summarize_line(owner: str, repos: list[dict[str, Any]]) -> str:
 def sync_many(
     owners: list[str], db_path: str, private: bool = False,
     note: str | None = None, quiet: bool = False,
+    json_out: bool = False,
 ) -> int:
     """Fetch several owners' repos in one run and merge them into ``db_path``.
 
@@ -218,6 +219,11 @@ def sync_many(
     With ``quiet=True`` successful owners print nothing — only per-owner
     error lines (on stderr) are emitted — for cron-style runs where an
     all-success run should be silent; failures still end with exit 1.
+
+    With ``json_out=True`` the fetched repos are emitted as a JSON list on
+    stdout (one entry per repo, using the ``EXPORT_CSV_COLUMNS`` projection
+    and value mapping) instead of the per-owner summary lines.  Per-owner
+    error lines still go to stderr; the exit code is unchanged.
     """
     token = os.environ.get("GH_TOKEN")
     if private and not token:
@@ -229,6 +235,7 @@ def sync_many(
         )
         return 1
     failures = 0
+    all_repos: list[dict[str, Any]] = []
     for owner in owners:
         try:
             raw = list_repos(owner, token=token, include_private=private)
@@ -244,8 +251,19 @@ def sync_many(
         finally:
             conn.close()
 
-        if not quiet:
+        if json_out:
+            all_repos.extend(repos)
+        elif not quiet:
             print(_summarize_line(owner, repos))
+
+    if json_out:
+        # Same projection and value mapping as `export`: the CSV column set
+        # with NULL -> "" and booleans -> "true"/"false", so a sync --json
+        # payload drops into the same downstream pipeline.
+        print(json.dumps([
+            {c: _row_to_csv_value(r.get(c)) for c in EXPORT_CSV_COLUMNS}
+            for r in all_repos
+        ], indent=2))
     return 1 if failures else 0
 
 
@@ -1093,6 +1111,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_sync.add_argument("--quiet", action="store_true",
                         help="print nothing for successful owners (errors and "
                              "the exit code are unchanged) — for cron runs")
+    p_sync.add_argument("--json", action="store_true",
+                        help="print the fetched repos as a JSON list "
+                             "(export-shaped rows) instead of summary lines")
     p_sync.set_defaults(func=cmd_sync)
 
     p_top = sub.add_parser("top", help="show the most-starred tracked repos")
